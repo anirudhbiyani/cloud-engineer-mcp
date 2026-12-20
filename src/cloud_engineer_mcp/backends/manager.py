@@ -9,14 +9,14 @@ from typing import Any
 from mcp.types import CallToolResult
 
 from cloud_engineer_mcp.backends.process import BackendProcess
-from cloud_engineer_mcp.backends.registry import ToolRegistry, split_namespaced_name
+from cloud_engineer_mcp.backends.registry import ToolRegistry
 from cloud_engineer_mcp.config import BackendConfig
 from cloud_engineer_mcp.errors import ToolNotFoundError
 from cloud_engineer_mcp.observability.logging import get_logger
 
 log = get_logger("backends.manager")
 
-DEFAULT_EAGER_LIMIT = 10
+MAX_CONCURRENT_STARTS = 10
 
 
 class BackendManager:
@@ -59,53 +59,32 @@ class BackendManager:
         return self._backends
 
     async def start_all(self) -> dict[str, bool]:
-        """Start backends and register their tools.
+        """Start every backend and register its tools.
 
-        The first DEFAULT_EAGER_LIMIT backends are started eagerly;
-        remaining backends are started lazily on first tool call.
+        Backends start concurrently, at most MAX_CONCURRENT_STARTS at a time.
         """
-        results: dict[str, bool] = {}
-        items = list(self._backends.items())
-        eager = items[:DEFAULT_EAGER_LIMIT]
-        lazy = items[DEFAULT_EAGER_LIMIT:]
+        sem = asyncio.Semaphore(MAX_CONCURRENT_STARTS)
 
-        for bid, bp in eager:
-            try:
-                await bp.start()
+        async def _start(bid: str, bp: BackendProcess) -> bool:
+            async with sem:
+                try:
+                    await bp.start()
+                    return True
+                except Exception as exc:
+                    log.error("manager.start_failed", backend_id=bid, error=str(exc))
+                    return False
+
+        ids = list(self._backends)
+        started = await asyncio.gather(*(_start(bid, self._backends[bid]) for bid in ids))
+        # Register in config order, not completion order: the embedding cache is keyed
+        # on the ordered tool-name list, so the order must be the same on every start.
+        for bid, ok in zip(ids, started, strict=True):
+            if ok:
+                bp = self._backends[bid]
                 self._registry.register_backend_tools(
-                    bid,
-                    self._configs[bid].display_name,
-                    bp.tools,
+                    bid, self._configs[bid].display_name, bp.tools
                 )
-                results[bid] = True
-            except Exception as exc:
-                log.error("manager.start_failed", backend_id=bid, error=str(exc))
-                results[bid] = False
-
-        if lazy:
-            log.info(
-                "manager.lazy_backends",
-                count=len(lazy),
-                backend_ids=[bid for bid, _ in lazy],
-            )
-
-        return results
-
-    async def _ensure_started(self, backend_id: str) -> None:
-        """Lazily start a backend if it hasn't been started yet."""
-        bp = self._backends.get(backend_id)
-        if bp is None:
-            return
-        from cloud_engineer_mcp.backends.process import BackendStatus
-
-        if bp.status == BackendStatus.STOPPED:
-            log.info("manager.lazy_start", backend_id=backend_id)
-            await bp.start()
-            self._registry.register_backend_tools(
-                backend_id,
-                self._configs[backend_id].display_name,
-                bp.tools,
-            )
+        return dict(zip(ids, started, strict=True))
 
     async def route_tool_call(
         self,
@@ -122,15 +101,12 @@ class BackendManager:
         if ref is None:
             raise ToolNotFoundError(namespaced_name)
 
-        backend_id, original_name = split_namespaced_name(namespaced_name)
-        await self._ensure_started(backend_id)
-
-        bp = self._backends.get(backend_id)
+        bp = self._backends.get(ref.backend_id)
         if bp is None:
             raise ToolNotFoundError(namespaced_name)
 
         return await bp.call_tool(
-            original_name,
+            ref.original_name,
             arguments,
             progress_callback=progress_callback,
         )

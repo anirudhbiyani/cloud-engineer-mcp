@@ -18,6 +18,29 @@ def _make_tool(name: str, description: str = "A test tool") -> Tool:
 
 
 class TestNamespacing:
+    def test_truncated_names_stay_unique_per_backend(self) -> None:
+        tool = "get_resource_schema_information"
+        a = make_namespaced_name("aws_production", tool)
+        b = make_namespaced_name("aws_prodstage", tool)
+        assert a != b
+        assert len(a) <= 40 and len(b) <= 40
+        assert a.endswith("__" + tool) and b.endswith("__" + tool)
+
+    def test_full_name_is_unshortened_for_policy_matching(self) -> None:
+        reg = ToolRegistry()
+        reg.register_backend_tools(
+            "aws_production_account", "AWS", [_make_tool("delete_resource_configuration")]
+        )
+        (ref,) = reg.all_refs()
+        assert ref.namespaced_name != ref.full_name
+        assert ref.full_name == "aws_production_account__delete_resource_configuration"
+
+    def test_truncated_long_tool_names_stay_unique(self) -> None:
+        a = make_namespaced_name("az_123", "x" * 45 + "_alpha")
+        b = make_namespaced_name("az_123", "x" * 45 + "_beta")
+        assert a != b
+        assert len(a) <= 40 and len(b) <= 40
+
     def test_make_namespaced_name(self) -> None:
         assert make_namespaced_name("aws_s3", "list_buckets") == "aws_s3__list_buckets"
 

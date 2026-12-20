@@ -2,16 +2,21 @@ services:
   cloud-engineer-mcp:
     build: .
     ports:
-      - "8080:8080"
+      # Published on loopback only. Put a TLS proxy in front before exposing it.
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./config.yml:/app/config.yml:ro
-      - ~/.aws:/root/.aws:ro
-      - ~/.azure:/root/.azure:ro
-      - ~/.config/gcloud:/root/.config/gcloud:ro
+      # Read-only; the entrypoint copies them to writable locations in the container.
+      - ~/.aws:/host/.aws:ro
+      - ~/.azure:/host/.azure:ro
+      - ~/.config/gcloud:/host/.config/gcloud:ro
       - cloud-engineer-mcp-cache:/app/.cloud-engineer-mcp
     environment:
       - LOG_LEVEL=INFO
       - CLOUD_ENGINEER_MCP_CONFIG=/app/config.yml
+      # Required: the gateway refuses to listen on 0.0.0.0 without a token.
+      # Set it in your shell or in a .env file next to this compose file.
+      - CLOUD_ENGINEER_MCP_AUTH_TOKEN=${CLOUD_ENGINEER_MCP_AUTH_TOKEN:?set CLOUD_ENGINEER_MCP_AUTH_TOKEN (e.g. openssl rand -hex 32)}
     restart: unless-stopped
 
 volumes:

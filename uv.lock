@@ -290,7 +290,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.4.1" },
     { name = "cloud-engineer-mcp", extras = ["dev", "otel"], marker = "extra == 'all'" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.1" },
-    { name = "mcp", specifier = ">=1.27.2" },
+    { name = "mcp", specifier = ">=1.27.2,<2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.1.0" },
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.42.1" },

@@ -540,6 +540,24 @@ class TestTokenGatedProviders:
 
 
 class TestExpandBackends:
+    def test_colliding_ids_keep_every_account(self) -> None:
+        # Both normalize/truncate to "aws_production"; neither may be dropped.
+        discovered = [
+            DiscoveredAccount("aws", p, f"AWS ({p})", {"AWS_PROFILE": p})
+            for p in ("production-admin", "production-readonly", "Production.Admin")
+        ]
+        backends = expand_backends(discovered, DiscoveryConfig(), {})
+
+        profiles = sorted(b.env["AWS_PROFILE"] for b in backends.values())
+        assert profiles == ["Production.Admin", "production-admin", "production-readonly"]
+        assert backends["aws_production"].env["AWS_PROFILE"] == "production-admin"
+
+    def test_manual_backend_still_overrides_discovered_id(self) -> None:
+        discovered = [DiscoveredAccount("aws", "prod", "AWS (prod)", {"AWS_PROFILE": "prod"})]
+        manual = {"aws_prod": BackendConfig(display_name="mine", command="x")}
+        backends = expand_backends(discovered, DiscoveryConfig(), manual)
+        assert list(backends) == ["aws_prod"] and backends["aws_prod"].display_name == "mine"
+
     def test_expands_aws(self) -> None:
         discovered = [
             DiscoveredAccount(

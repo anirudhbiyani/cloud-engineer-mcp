@@ -9,7 +9,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from cloud_engineer_mcp.config import BackendConfig, CloudEngineerConfig
+from cloud_engineer_mcp.config import BackendConfig, CloudEngineerConfig, redact_env
 
 
 def _write_yaml(tmp_path: Path, data: dict) -> Path:
@@ -173,3 +173,20 @@ class TestBackendUrlValidation:
         path = _write_yaml(tmp_path, data)
         with pytest.raises(ValidationError):
             CloudEngineerConfig.from_yaml(path)
+
+
+def test_redact_env_masks_tokens_and_auth_headers() -> None:
+    env = {
+        "CLOUDFLARE_API_TOKEN": "cf-secret",
+        "_REMOTE_HEADER_Authorization": "Bearer gh-secret",
+        "AWS_PROFILE": "prod",
+    }
+    out = redact_env(env)
+    assert out["CLOUDFLARE_API_TOKEN"] == "***REDACTED***"
+    assert out["_REMOTE_HEADER_Authorization"] == "***REDACTED***"
+    assert out["AWS_PROFILE"] == "prod"
+
+
+def test_redact_env_masks_extra_named_keys() -> None:
+    out = redact_env({"CF_API": "cf-secret", "AWS_PROFILE": "prod"}, extra_keys={"CF_API"})
+    assert out == {"CF_API": "***REDACTED***", "AWS_PROFILE": "prod"}

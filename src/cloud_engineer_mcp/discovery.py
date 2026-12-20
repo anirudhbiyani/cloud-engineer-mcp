@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import hashlib
 import json
 import os
 import re
@@ -45,6 +46,23 @@ def _safe_id(name: str, max_len: int = MAX_BACKEND_ID_LEN) -> str:
     if len(result) > max_len:
         result = result[:max_len].rstrip("_")
     return result
+
+
+class _BackendMap(dict[str, BackendConfig]):
+    """Discovered backends by ID.
+
+    IDs are lowercased, normalized and truncated, so distinct accounts can map to the
+    same ID (`production-admin` and `production-readonly` both give `aws_production`).
+    A repeated ID gets a short hash suffix instead of silently replacing the first backend.
+    """
+
+    def __setitem__(self, backend_id: str, cfg: BackendConfig) -> None:
+        if backend_id in self:
+            source = f"{cfg.display_name}|{sorted(cfg.env.items())}"
+            renamed = f"{backend_id}_{hashlib.sha1(source.encode()).hexdigest()[:4]}"
+            log.warning("discovery.backend_id_collision", backend_id=backend_id, renamed_to=renamed)
+            backend_id = renamed
+        super().__setitem__(backend_id, cfg)
 
 
 # ---------------------------------------------------------------------------
@@ -889,7 +907,7 @@ def expand_backends(
     Uses pre-installed binaries when available for faster startup.
     Manual backends take precedence on name collision.
     """
-    backends: dict[str, BackendConfig] = {}
+    backends = _BackendMap()
     gcp_accounts: list[DiscoveredAccount] = []
 
     for account in discovered:
@@ -1105,7 +1123,8 @@ def expand_backends(
     if plugin_accounts:
         from cloud_engineer_mcp.plugins import expand_from_plugins
 
-        backends.update(expand_from_plugins(plugin_accounts))
+        for bid, cfg in expand_from_plugins(plugin_accounts).items():
+            backends[bid] = cfg
 
     if gcp_accounts:
         gcp_cfg = config.gcp
@@ -1123,7 +1142,5 @@ def expand_backends(
             health_check_interval_seconds=60,
         )
 
-    for bid, cfg in manual_backends.items():
-        backends[bid] = cfg
-
-    return backends
+    # Manual backends deliberately replace discovered ones with the same ID.
+    return {**backends, **manual_backends}
