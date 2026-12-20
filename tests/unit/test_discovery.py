@@ -32,13 +32,16 @@ class TestSafeId:
         assert _safe_id("security") == "security"
 
     def test_spaces_and_special_chars(self) -> None:
-        assert _safe_id("Azure subscription 1") == "azure_subs"
+        assert _safe_id("Azure s1") == "azure_s1"
 
     def test_dashes(self) -> None:
-        assert _safe_id("my-project-id") == "my_project"
+        assert _safe_id("my-proj") == "my_proj"
 
-    def test_mixed(self) -> None:
-        assert _safe_id("Prof-Prod (123)") == "prof_prod"
+    def test_truncated_names_keep_a_stable_hash_of_the_full_name(self) -> None:
+        a, b = _safe_id("production-admin"), _safe_id("production-readonly")
+        assert a != b
+        assert a.startswith("produ") and len(a) <= 10 and len(b) <= 10
+        assert _safe_id("production-admin") == a  # deterministic across runs
 
     def test_custom_max_len(self) -> None:
         assert _safe_id("my-long-project-name", max_len=20) == "my_long_project_name"
@@ -540,17 +543,20 @@ class TestTokenGatedProviders:
 
 
 class TestExpandBackends:
-    def test_colliding_ids_keep_every_account(self) -> None:
-        # Both normalize/truncate to "aws_production"; neither may be dropped.
-        discovered = [
-            DiscoveredAccount("aws", p, f"AWS ({p})", {"AWS_PROFILE": p})
-            for p in ("production-admin", "production-readonly", "Production.Admin")
-        ]
-        backends = expand_backends(discovered, DiscoveryConfig(), {})
+    def test_colliding_ids_keep_every_account_independent_of_order(self) -> None:
+        # "prod-a"/"prod.a"/"Prod_A" normalize to the same ID; none may be dropped, and
+        # each account's ID must not depend on discovery order (policy globs use IDs).
+        profiles = ["prod-a", "prod.a", "Prod_A", "production-admin", "production-readonly"]
+        accounts = [DiscoveredAccount("aws", p, f"AWS ({p})", {"AWS_PROFILE": p}) for p in profiles]
 
-        profiles = sorted(b.env["AWS_PROFILE"] for b in backends.values())
-        assert profiles == ["Production.Admin", "production-admin", "production-readonly"]
-        assert backends["aws_production"].env["AWS_PROFILE"] == "production-admin"
+        def ids(order: list[DiscoveredAccount]) -> dict[str, str]:
+            backends = expand_backends(order, DiscoveryConfig(), {})
+            return {b.env["AWS_PROFILE"]: bid for bid, b in backends.items()}
+
+        forward, backward = ids(accounts), ids(accounts[::-1])
+        assert sorted(forward) == sorted(profiles)
+        assert len(set(forward.values())) == len(profiles)
+        assert forward == backward
 
     def test_manual_backend_still_overrides_discovered_id(self) -> None:
         discovered = [DiscoveredAccount("aws", "prod", "AWS (prod)", {"AWS_PROFILE": "prod"})]

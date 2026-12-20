@@ -184,8 +184,9 @@ rate_limit:
 
 # Optional cross-restart session persistence. Off by default. When enabled the
 # gateway periodically dumps active session state to a JSON file and reloads
-# it at startup. Useful for HTTP/multi-client deployments where you don't want
-# to lose conversation context across restarts.
+# it at startup. Only the stdio session can be restored: each HTTP client's
+# session is tied to its Streamable HTTP session ID, and clients get a new ID
+# after a restart, so HTTP clients start fresh and must call set_context again.
 sessions:
   persist: false
   persist_path: ".cloud-engineer-mcp/sessions.json"

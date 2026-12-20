@@ -139,6 +139,19 @@ class TestExpandFromPlugins:
         assert bid.startswith("plugin_demo_")
         assert backends[bid].command == "echo"
 
+    def test_colliding_profile_ids_keep_every_account(self) -> None:
+        ep = _entry_point("demo", _GoodProvider)
+        accounts = [
+            DiscoveredAccount(provider="demo", profile_id=p, display_name=f"Demo ({p})")
+            for p in ("production-admin", "production-readonly")
+        ]
+        with patch("cloud_engineer_mcp.plugins.entry_points", return_value=[ep]):
+            backends = expand_from_plugins(accounts)
+        assert sorted(b.display_name for b in backends.values()) == [
+            "Demo (production-admin)",
+            "Demo (production-readonly)",
+        ]
+
     def test_unknown_provider_skipped(self) -> None:
         ep = _entry_point("demo", _GoodProvider)
         account = DiscoveredAccount(

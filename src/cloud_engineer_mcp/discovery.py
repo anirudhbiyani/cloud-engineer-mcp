@@ -40,26 +40,48 @@ class DiscoveredAccount:
 MAX_BACKEND_ID_LEN = 10
 
 
+def _short_hash(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:4]
+
+
 def _safe_id(name: str, max_len: int = MAX_BACKEND_ID_LEN) -> str:
-    """Convert a name to a safe backend ID fragment, truncated to max_len."""
+    """Convert a name to a safe backend ID fragment of at most max_len characters.
+
+    A name that has to be cut keeps a short hash of the full name, so distinct long
+    names stay distinct and each one's ID doesn't depend on what else was discovered.
+    """
     result = _SAFE_ID_RE.sub("_", name.lower()).strip("_")
     if len(result) > max_len:
-        result = result[:max_len].rstrip("_")
+        head = result[: max(max_len - 5, 1)].rstrip("_")
+        result = f"{head}_{_short_hash(name)}"
     return result
 
 
 class _BackendMap(dict[str, BackendConfig]):
-    """Discovered backends by ID.
+    """Discovered backends by ID, with no silent overwrites.
 
-    IDs are lowercased, normalized and truncated, so distinct accounts can map to the
-    same ID (`production-admin` and `production-readonly` both give `aws_production`).
-    A repeated ID gets a short hash suffix instead of silently replacing the first backend.
+    IDs are lowercased and normalized, so distinct accounts can still map to the same
+    ID (`prod-a` and `prod.a` both give `aws_prod_a`). Every backend in such a group,
+    including the first one inserted, gets a hash suffix of its own account details.
+    That keeps each account's ID the same whatever order discovery returns them in,
+    which matters because policy globs are written against these IDs.
     """
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._collided: set[str] = set()
+
+    @staticmethod
+    def _suffixed(backend_id: str, cfg: BackendConfig) -> str:
+        return f"{backend_id}_{_short_hash(f'{cfg.display_name}|{sorted(cfg.env.items())}')}"
+
     def __setitem__(self, backend_id: str, cfg: BackendConfig) -> None:
-        if backend_id in self:
-            source = f"{cfg.display_name}|{sorted(cfg.env.items())}"
-            renamed = f"{backend_id}_{hashlib.sha1(source.encode()).hexdigest()[:4]}"
+        if backend_id in self:  # first collision: move the earlier backend off the bare ID too
+            first = super().pop(backend_id)
+            self._collided.add(backend_id)
+            super().__setitem__(self._suffixed(backend_id, first), first)
+        if backend_id in self._collided:
+            renamed = self._suffixed(backend_id, cfg)
             log.warning("discovery.backend_id_collision", backend_id=backend_id, renamed_to=renamed)
             backend_id = renamed
         super().__setitem__(backend_id, cfg)

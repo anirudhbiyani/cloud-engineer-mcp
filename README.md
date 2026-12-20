@@ -154,11 +154,12 @@ Other ways to add backends:
   `cloud_engineer_mcp.backend_providers`, and it is loaded at startup with no config change. Plugins run in-process
   with no sandbox. See [docs/PLUGINS.md](docs/PLUGINS.md) and [`examples/plugin-flyio`](examples/plugin-flyio).
 
-Backend IDs are built from shortened, normalized account names, so two accounts can map to the same ID.
-`production-admin` and `production-readonly` both map to `aws_production`, for example. When that happens, the
-second backend gets a short hash suffix (`aws_production_1a2b`) and a `discovery.backend_id_collision` warning is
-logged, so no account is dropped. A manual `backends:` entry with the same ID as a discovered backend still
-replaces it.
+Backend IDs are built from normalized account names. A name too long for its ID is cut and gets a short hash of
+the full name, so `production-admin` becomes something like `aws_produ_1a2b`. Names that still normalize to the
+same ID, such as `prod-a` and `prod.a`, each get their own hash suffix and a `discovery.backend_id_collision`
+warning is logged. No account is dropped, and an account's ID doesn't depend on what else was discovered or in
+what order, so policy globs keep pointing at the same account. A manual `backends:` entry with the same ID as a
+discovered backend still replaces it.
 
 At startup the gateway starts every enabled backend, up to 10 at a time, and indexes all of their tools.
 Tool names longer than 40 characters are shortened, and a short hash is added so each name stays unique,
@@ -243,7 +244,7 @@ All settings live in `config.yml`; start from [`config.example.yml`](config.exam
 | `rate_limit.enabled` / `requests_per_minute` | `true` / `100` | Token-bucket rate limit per client IP on HTTP `/mcp` |
 | `policy.*` | disabled | See [Policy](#policy) |
 | `streaming.enabled` / `passthrough` / `heartbeat_interval_seconds` | `true` / `true` / `5.0` | Pass backend progress messages through and send heartbeats while a tool runs (only when the client sends a `progressToken`) |
-| `sessions.persist` / `ttl_seconds` | `false` / `3600` | Save session context, pins and call history to `.cloud-engineer-mcp/sessions.json` |
+| `sessions.persist` / `ttl_seconds` | `false` / `3600` | Save session context, pins and call history to `.cloud-engineer-mcp/sessions.json`. Only the stdio session is restored after a restart; HTTP clients get new session IDs and start fresh |
 | `health.enabled` / `endpoint` | `true` / `/health` | Health routes |
 | `logging.level` / `format` | `INFO` / `json` | Structured logs go to stderr (`format: console` for development) |
 
