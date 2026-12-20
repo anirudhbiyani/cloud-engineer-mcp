@@ -8,13 +8,17 @@ import os
 import signal
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 
 from cloud_engineer_mcp import __version__
-from cloud_engineer_mcp.config import CloudEngineerConfig
+from cloud_engineer_mcp.config import CloudEngineerConfig, redact_env
 from cloud_engineer_mcp.errors import ConfigError
 from cloud_engineer_mcp.observability.logging import configure_logging, get_logger
+
+if TYPE_CHECKING:
+    from cloud_engineer_mcp.discovery import DiscoveredAccount
 
 
 @click.group()
@@ -208,7 +212,7 @@ def _install_shutdown_signal_handlers(log: object) -> None:
 @cli.command()
 @click.option("--config", "-c", default="config.yml", envvar="CLOUD_ENGINEER_MCP_CONFIG")
 def check(config: str) -> None:
-    """Validate configuration and check backend connectivity."""
+    """Validate the config file and print a summary (no discovery, no connections)."""
     cfg = _load_config(config)
     configure_logging(_resolve_log_level(cfg), "console")
 
@@ -233,9 +237,9 @@ def list_tools(config: str) -> None:
 
 async def _list_tools(cfg: CloudEngineerConfig) -> None:
     from cloud_engineer_mcp.backends.manager import BackendManager
-    from cloud_engineer_mcp.discovery import discover_all, expand_backends
+    from cloud_engineer_mcp.discovery import expand_backends
 
-    discovered = await discover_all(cfg.discovery)
+    discovered = await _discover_or_exit(cfg)
     all_backends = expand_backends(discovered, cfg.discovery, cfg.backends)
 
     mgr = BackendManager.from_config(all_backends)
@@ -260,25 +264,34 @@ def discover(config: str) -> None:
     asyncio.run(_discover(cfg))
 
 
-async def _discover(cfg: CloudEngineerConfig) -> None:
-    from cloud_engineer_mcp.discovery import discover_all, expand_backends
+async def _discover_or_exit(cfg: CloudEngineerConfig) -> list[DiscoveredAccount]:
+    """Run discovery; on missing credentials print the error and exit 1 (no traceback)."""
+    from cloud_engineer_mcp import discovery
     from cloud_engineer_mcp.errors import CredentialError
 
-    if not cfg.discovery.enabled:
-        click.echo("Discovery is disabled in config.")
-        return
-
     try:
-        discovered = await discover_all(cfg.discovery, require_credentials=True)
+        return await discovery.discover_all(cfg.discovery, require_credentials=True)
     except CredentialError as exc:
         click.echo(f"\nError: {exc}", err=True)
         click.echo("\nFix your credentials and try again.", err=True)
         sys.exit(1)
 
+
+async def _discover(cfg: CloudEngineerConfig) -> None:
+    from cloud_engineer_mcp.discovery import expand_backends
+
+    if not cfg.discovery.enabled:
+        click.echo("Discovery is disabled in config.")
+        return
+
+    discovered = await _discover_or_exit(cfg)
+
     if not discovered:
         click.echo("No cloud accounts discovered.")
         return
 
+    # Cloudflare/DigitalOcean store the raw token under the user-chosen token_env name.
+    token_env_names = {cfg.discovery.cloudflare.token_env, cfg.discovery.digitalocean.token_env}
     valid = [a for a in discovered if a.credentials_valid]
     invalid = [a for a in discovered if not a.credentials_valid]
 
@@ -288,7 +301,7 @@ async def _discover(cfg: CloudEngineerConfig) -> None:
         cred_status = "VALID" if acct.credentials_valid else "INVALID"
         click.echo(f"  [{acct.provider.upper()}] {acct.display_name}  [{cred_status}]")
         click.echo(f"    profile_id: {acct.profile_id}")
-        for k, v in acct.env_vars.items():
+        for k, v in redact_env(acct.env_vars, token_env_names).items():
             click.echo(f"    {k}={v}")
         click.echo()
 
@@ -309,9 +322,8 @@ async def _discover(cfg: CloudEngineerConfig) -> None:
 def install_backends(config: str) -> None:
     """Pre-install backend MCP server packages for fast startup.
 
-    Downloads and installs AWS (via uv), Azure and GCP (via npm)
-    backend packages locally so they don't need to be re-downloaded
-    on every server start.
+    Installs the primary AWS server (via uv) and the Azure and GCP servers
+    (via npm) so they don't need to be downloaded on every server start.
     """
     cfg = _load_config(config)
     configure_logging(_resolve_log_level(cfg), "console")

@@ -30,7 +30,7 @@ ToolIndex  ToolRegistry  SessionManager  BackendManager
 EmbeddingEngine                            │ stdio MCP
 (sentence-transformer)                     ▼
                                        Official cloud MCP servers
-                                       (uvx awslabs.ccapi-mcp-server, etc.)
+                                       (uvx awslabs.aws-iac-mcp-server, etc.)
 ```
 
 ### `BackendProcess`
@@ -40,9 +40,9 @@ Wraps a single downstream MCP stdio subprocess. State machine:
 timeout per backend; bounded number of automatic restarts.
 
 ### `BackendManager`
-Owns the dict of `BackendProcess` keyed by backend ID. Starts the first
-`DEFAULT_EAGER_LIMIT` (10) backends eagerly; the rest start lazily on first
-tool call. Runs a per-backend health-check loop that restarts a backend when
+Owns the dict of `BackendProcess` keyed by backend ID. Starts every enabled
+backend at boot, at most `MAX_CONCURRENT_STARTS` (10) at a time, and routes
+each call through the registry's `ToolRef` (never by splitting the name). Runs a per-backend health-check loop that restarts a backend when
 `list_tools` stops responding.
 
 ### `ToolRegistry`
@@ -65,8 +65,10 @@ invalidated when the tool name list changes.
 
 ### `Session`
 Per-conversation state: current context string, recent message and tool-call
-history (capped), pinned tools with a per-pin decay counter. `SessionManager`
-expires sessions after 1h of inactivity via a background cleanup task.
+history (capped), pinned tools with a per-pin decay counter. There is one
+session per MCP client: keyed by `mcp-session-id` for Streamable HTTP, and a
+single fixed key for stdio. `SessionManager` expires sessions after 1h of
+inactivity via a background cleanup task.
 
 ### `ContextExtractor`
 Builds a single search query from `(user_message, conversation_history,
@@ -109,7 +111,7 @@ cli.serve
         └─ expand_backends       (discovered + manual → final dict)
   └─ create_server               (wires server.list_tools, call_tool)
   └─ components.startup
-        └─ background task: start_all (eager 10) → load model
+        └─ background task: start_all (10 concurrent) → load model
             → build index (or load cache) → notify_tools_changed
             → start_health_monitors
   └─ run_stdio | run_http        (transport loop)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -24,6 +25,11 @@ class ToolRef:
     backend_id: str
     tool: Tool
     description_for_embedding: str
+
+    @property
+    def full_name(self) -> str:
+        """`<backend_id>__<tool>` before any shortening. Policy globs match this."""
+        return f"{self.backend_id}{NAMESPACE_SEP}{self.original_name}"
 
 
 def build_embedding_text(backend_id: str, display_name: str, tool: Tool) -> str:
@@ -61,15 +67,25 @@ def build_embedding_text(backend_id: str, display_name: str, tool: Tool) -> str:
     return f"[{provider} - {display_name}] {tool.name}: {tool.description or ''}"
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:6]
+
+
 def make_namespaced_name(backend_id: str, tool_name: str) -> str:
+    """Build `<backend_id>__<tool>`, shortened to MAX_TOOL_NAME_LEN when needed.
+
+    Shortened names carry a short hash so they stay unique. They can't be split back
+    into backend and tool, so routing goes through the registry's ToolRef instead.
+    """
     name = f"{backend_id}{NAMESPACE_SEP}{tool_name}"
-    if len(name) > MAX_TOOL_NAME_LEN:
-        prefix_budget = MAX_TOOL_NAME_LEN - len(NAMESPACE_SEP) - len(tool_name)
-        if prefix_budget < 4:
-            name = name[:MAX_TOOL_NAME_LEN]
-        else:
-            name = f"{backend_id[:prefix_budget]}{NAMESPACE_SEP}{tool_name}"
-    return name
+    if len(name) <= MAX_TOOL_NAME_LEN:
+        return name
+    # Keep the tool name whole and shorten the backend part to "<head><hash>".
+    prefix_budget = MAX_TOOL_NAME_LEN - len(NAMESPACE_SEP) - len(tool_name)
+    if prefix_budget >= 6:
+        return f"{backend_id[: prefix_budget - 6]}{_digest(backend_id)}{NAMESPACE_SEP}{tool_name}"
+    # Tool name alone is too long: cut the whole name and append a hash of it.
+    return f"{name[: MAX_TOOL_NAME_LEN - 7]}_{_digest(name)}"
 
 
 def split_namespaced_name(namespaced_name: str) -> tuple[str, str]:

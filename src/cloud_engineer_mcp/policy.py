@@ -17,7 +17,7 @@ For each tool call::
 
 Every decision is written to the audit log when `audit.enabled` is true.
 
-Patterns are fnmatch globs against the **namespaced tool name** (e.g.
+Patterns are fnmatch globs against the **full namespaced tool name**, never shortened (e.g.
 `aws_prod__delete_resource`). Patterns are case-sensitive.
 """
 

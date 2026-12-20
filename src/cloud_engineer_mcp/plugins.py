@@ -166,12 +166,12 @@ def expand_from_plugins(
     if not accounts:
         return {}
 
-    from cloud_engineer_mcp.discovery import _safe_id
+    from cloud_engineer_mcp.discovery import _BackendMap, _safe_id
 
     providers: dict[str, BackendProvider] = {
         p.provider.name: p.provider for p in iter_loaded_plugins()
     }
-    backends: dict[str, BackendConfig] = {}
+    backends = _BackendMap()
     for account in accounts:
         if not account.credentials_valid:
             continue

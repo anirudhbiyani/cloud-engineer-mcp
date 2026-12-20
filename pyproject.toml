@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "mcp>=1.27.2",
+    "mcp>=1.27.2,<2",  # 2.x renamed streamablehttp_client
     "sentence-transformers>=5.5.1",
     "numpy>=2.4.6",
     "pyyaml>=6.0.3",

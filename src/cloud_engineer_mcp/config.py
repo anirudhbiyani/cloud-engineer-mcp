@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Collection
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -440,9 +441,18 @@ class CloudEngineerConfig(BaseModel):
         """Return config dict with sensitive env values redacted."""
         data = self.model_dump()
         for backend in data.get("backends", {}).values():
-            env = backend.get("env", {})
-            for key in env:
-                upper = key.upper()
-                if any(s in upper for s in ("SECRET", "KEY", "TOKEN", "PASSWORD", "CREDENTIAL")):
-                    env[key] = "***REDACTED***"
+            backend["env"] = redact_env(backend.get("env", {}))
         return data
+
+
+_SENSITIVE_ENV_MARKERS = ("SECRET", "KEY", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTHORIZATION")
+
+
+def redact_env(env: dict[str, str], extra_keys: Collection[str] = ()) -> dict[str, str]:
+    """Copy of `env` with values of sensitive-looking variables, and of `extra_keys`, masked."""
+    return {
+        k: "***REDACTED***"
+        if k in extra_keys or any(m in k.upper() for m in _SENSITIVE_ENV_MARKERS)
+        else v
+        for k, v in env.items()
+    }

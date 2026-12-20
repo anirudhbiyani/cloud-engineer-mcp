@@ -85,7 +85,6 @@ def install_npm_package(package: str) -> str | None:
         log.error("installer.npm_not_found")
         return None
 
-    pkg_name = package.split("@")[0].split("/")[-1]
     log.info("installer.npm_installing", package=package)
     result = subprocess.run(
         [npm, "install", "-g", package],
@@ -97,7 +96,7 @@ def install_npm_package(package: str) -> str | None:
         log.error("installer.npm_install_failed", package=package, stderr=result.stderr[:300])
         return None
 
-    binary = shutil.which(pkg_name)
+    binary = shutil.which(_npm_bin_name(npm, package))
     if binary:
         log.info("installer.npm_installed", package=package, binary=binary)
         return binary
@@ -106,8 +105,27 @@ def install_npm_package(package: str) -> str | None:
     return None
 
 
+def _npm_bin_name(npm: str, package: str) -> str:
+    """Name of the command an npm package installs, read from its package.json `bin`.
+
+    The command name often differs from the package name (`@azure/mcp` installs `azmcp`).
+    """
+    # Drop a version suffix ("@latest") but keep a scope's leading "@".
+    name = package[: package.index("@", 1)] if "@" in package[1:] else package
+    default = name.split("/")[-1]
+    root = subprocess.run([npm, "root", "-g"], capture_output=True, text=True, timeout=30)
+    try:
+        manifest = Path(root.stdout.strip()) / name / "package.json"
+        bin_field = json.loads(manifest.read_text())["bin"]
+    except (OSError, ValueError, KeyError):
+        return default
+    if isinstance(bin_field, dict) and bin_field:
+        return str(next(iter(bin_field)))
+    return default
+
+
 def install_all_backends(
-    aws_package: str = "awslabs.ccapi-mcp-server",
+    aws_package: str = "awslabs.aws-iac-mcp-server@latest",
     azure_command: str = "@azure/mcp@latest",
     gcp_package: str = "@google-cloud/gcloud-mcp@latest",
     aws_enabled: bool = True,

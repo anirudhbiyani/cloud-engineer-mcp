@@ -53,6 +53,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - mypy --strict now clean across the package (34 → 0 errors).
 
 ### Fixed
+- Backends after the first 10 were never started and their tools could never be called. All enabled backends now start at boot, up to 10 at a time.
+- Tools whose namespaced name exceeded 40 characters could not be called: the shortened backend ID was used to route the call. Calls now route through the registry, and shortened names carry a short hash so they stay unique.
+- `mcp` is capped below 2.0 (`mcp>=1.27.2,<2`). 2.x renamed `streamablehttp_client`, so installs that ignored `uv.lock` failed on import. The Docker image now installs the exact versions from `uv.lock`.
+- `docker compose up` crash-looped because no auth token was set. Compose now requires `CLOUD_ENGINEER_MCP_AUTH_TOKEN` and publishes the port on `127.0.0.1` only.
+- `install-backends` now finds the command an npm package installs (e.g. `azmcp` for `@azure/mcp`), so pre-installed Azure and GCP servers are used instead of `npx -y`. Its AWS default is now `awslabs.aws-iac-mcp-server@latest`.
+- Policy globs are matched against the full `<backend_id>__<tool>` name, so rules still apply to tools whose advertised name was shortened.
+- `discover` no longer prints tokens or `Authorization` headers (including Cloudflare/DigitalOcean tokens stored under a custom `token_env` name).
+- `check --help` no longer claims to test backend connectivity.
+- All MCP clients shared one selection session, so concurrent HTTP clients overwrote each other's `set_context`, pins and history. Each Streamable HTTP client now has its own session (keyed by `mcp-session-id`); stdio keeps a single fixed session. `tools/list_changed` after startup now reaches every connected client, not just the first.
+- Accounts whose names normalize or truncate to the same backend ID (e.g. AWS profiles `production-admin` and `production-readonly`) silently replaced each other, including plugin accounts. Truncated names now keep a short hash of the full name, and IDs that still collide all get their own hash suffix (with a `discovery.backend_id_collision` warning), so no account is dropped and each account's ID is independent of discovery order. Backend IDs for long account names change as a result.
+- `sessions.persist` is documented as restoring only the stdio session; HTTP clients get new session IDs after a restart.
+- `list-tools` printed a traceback when no account had valid credentials; it now prints the error and exits 1, like `discover`.
+- The Docker image now includes the `aws`, `az` and `gcloud` CLIs, which discovery needs (opt out per CLI with `INSTALL_AWS_CLI` / `INSTALL_AZURE_CLI` / `INSTALL_GCLOUD` build args). Compose mounts credentials read-only under `/host`, and the new entrypoint copies them to writable locations so the CLIs can cache tokens. The image's arguments now go to `cloud-engineer-mcp` (default `serve --transport http --host 0.0.0.0`).
 - `BackendProcess._cleanup_stack` no longer suppresses `KeyboardInterrupt` / `SystemExit`. Narrow to `Exception` and `CancelledError`.
 - Demo subcommand bypasses cloud discovery — no spurious credential errors on a fresh machine.
 - Variable-name collision in `ToolIndex._vector_search` that broke type-checking and confused readers (`idx` was used for both provider and tool indices).

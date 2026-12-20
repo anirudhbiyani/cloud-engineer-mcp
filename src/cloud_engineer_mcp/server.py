@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+import weakref
 from typing import Any
 
 from mcp.server.lowlevel import Server
@@ -83,6 +84,21 @@ SET_CONTEXT_TOOL = Tool(
 _STDIO_SESSION_ID = "__stdio__"
 
 
+def _client_session_id(server: Server) -> str:
+    """Selection-session key for the MCP client making the current request.
+
+    Each Streamable HTTP client gets its own key from its `mcp-session-id` header, so
+    concurrent clients don't overwrite each other's context and pins. stdio has a single
+    client and keeps one fixed key, so `sessions.persist` can restore it after a restart.
+    """
+    with contextlib.suppress(LookupError):
+        request = getattr(server.request_context, "request", None)
+        sid = request.headers.get("mcp-session-id") if request is not None else None
+        if sid:
+            return f"http-{sid}"
+    return _STDIO_SESSION_ID
+
+
 class GatewayComponents:
     """Holds all the shared gateway components."""
 
@@ -102,7 +118,8 @@ class GatewayComponents:
         self.policy = PolicyEngine(config.policy)
         self.start_time = time.time()
         self._mcp_server: Server | None = None
-        self._server_session: Any = None
+        # Every connected MCP client, so tools/list_changed reaches all of them.
+        self._server_sessions: weakref.WeakSet[Any] = weakref.WeakSet()
 
     @classmethod
     async def create(cls, config: CloudEngineerConfig) -> GatewayComponents:
@@ -169,14 +186,15 @@ class GatewayComponents:
 
     async def _notify_tools_changed(self) -> None:
         """Send tools/list_changed notification so Cursor re-fetches the tool list."""
-        if self._server_session is None:
+        if not self._server_sessions:
             log.debug("gateway.no_session_for_notification")
             return
-        try:
-            await self._server_session.send_tool_list_changed()
-            log.info("gateway.tools_list_changed_sent")
-        except Exception as exc:
-            log.debug("gateway.tools_list_changed_failed", error=str(exc))
+        for server_session in list(self._server_sessions):
+            try:
+                await server_session.send_tool_list_changed()
+                log.info("gateway.tools_list_changed_sent")
+            except Exception as exc:
+                log.debug("gateway.tools_list_changed_failed", error=str(exc))
 
     async def shutdown(self) -> None:
         log.info("gateway.shutting_down")
@@ -202,11 +220,10 @@ def create_server(
 
     @server.list_tools()  # type: ignore[no-untyped-call,untyped-decorator]
     async def list_tools() -> list[Tool]:
-        if components._server_session is None:
-            with contextlib.suppress(LookupError):
-                components._server_session = server.request_context.session
+        with contextlib.suppress(LookupError):
+            components._server_sessions.add(server.request_context.session)
 
-        session = components.session_manager.get_or_create(_STDIO_SESSION_ID)
+        session = components.session_manager.get_or_create(_client_session_id(server))
 
         t0 = time.time()
 
@@ -261,7 +278,7 @@ def create_server(
 
     @server.call_tool()  # type: ignore[untyped-decorator]
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
-        session = components.session_manager.get_or_create(_STDIO_SESSION_ID)
+        session = components.session_manager.get_or_create(_client_session_id(server))
 
         if name == "set_context":
             ctx = arguments.get("context", "")
@@ -289,7 +306,9 @@ def create_server(
             raise ToolNotFoundError(name)
 
         # Policy gate before we hit the backend.
-        decision = components.policy.check(name, session_id=session.session_id)
+        # Match policy globs against the unshortened name so rules like `aws_prod*`
+        # still apply to tools whose advertised name was shortened.
+        decision = components.policy.check(ref.full_name, session_id=session.session_id)
         if decision.decision is PolicyDecision.DENY:
             log.warning(
                 "policy.deny",
